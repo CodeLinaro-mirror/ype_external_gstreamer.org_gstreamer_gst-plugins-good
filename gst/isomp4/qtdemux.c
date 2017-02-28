@@ -8274,8 +8274,13 @@ qtdemux_parse_segments (GstQTDemux * qtdemux, QtDemuxStream * stream,
         segment->media_stop = segment->media_start + segment->duration;
         media_segments_count++;
       } else {
-        segment->media_start = GST_CLOCK_TIME_NONE;
-        segment->media_stop = GST_CLOCK_TIME_NONE;
+        if(i == 0){
+          segment->media_start = 0;
+          segment->media_stop = segment->duration;
+        }else{
+          segment->media_start = GST_CLOCK_TIME_NONE;
+          segment->media_stop = GST_CLOCK_TIME_NONE;
+        }
       }
       rate_int =
           QT_UINT32 (buffer + ((version == 1) ? 32 : 24) + i * entry_size);
