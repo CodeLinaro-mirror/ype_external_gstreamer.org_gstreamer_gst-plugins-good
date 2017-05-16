@@ -1207,8 +1207,9 @@ gst_wavparse_stream_headers (GstWavParse * wav)
           goto invalid_blockalign;
         /* fall through */
       default:
-        if (wav->av_bps > wav->blockalign * wav->rate)
-          goto invalid_bps;
+       if (wav->av_bps > wav->blockalign * wav->rate)
+       	wav->av_bps = wav->blockalign * wav->rate;
+          //goto invalid_bps;
         /* use the configured bps */
         wav->bps = wav->av_bps;
         break;
