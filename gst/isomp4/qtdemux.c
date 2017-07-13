@@ -8203,6 +8203,7 @@ qtdemux_parse_segments (GstQTDemux * qtdemux, QtDemuxStream * stream,
     GstClockTime stime;
     guint8 *buffer;
     guint8 version;
+    gint8 valid_seg_index=-1;
 
     GST_DEBUG_OBJECT (qtdemux, "looking for edit list");
     if (!(elst = qtdemux_tree_get_child_by_type (edts, FOURCC_elst)))
@@ -8273,6 +8274,8 @@ qtdemux_parse_segments (GstQTDemux * qtdemux, QtDemuxStream * stream,
         segment->media_start = media_start;
         segment->media_stop = segment->media_start + segment->duration;
         media_segments_count++;
+        if(valid_seg_index<0)
+           valid_seg_index = i;
       } else {
         segment->media_start = GST_CLOCK_TIME_NONE;
         segment->media_stop = GST_CLOCK_TIME_NONE;
@@ -8308,6 +8311,12 @@ qtdemux_parse_segments (GstQTDemux * qtdemux, QtDemuxStream * stream,
             GST_TIME_ARGS (qtdemux->segment.stop));
         qtdemux->segment.stop = segment->stop_time;
       }
+    }
+    for(i=0;i<n_segments && i<valid_seg_index;i++){
+        stream->segments[i].media_start = stream->segments[valid_seg_index].media_start;
+        stream->segments[i].media_stop = stream->segments[valid_seg_index].media_stop;
+        stream->segments[i].duration = stream->segments[valid_seg_index].duration;
+        stream->segments[i].stop_time = stream->segments[valid_seg_index].stop_time;
     }
     GST_DEBUG_OBJECT (qtdemux, "found %d segments", count);
     stream->n_segments = count;
