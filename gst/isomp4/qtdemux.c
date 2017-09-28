@@ -8962,9 +8962,12 @@ qtdemux_parse_trak (GstQTDemux * qtdemux, GNode * trak)
           "found, assuming preview image or something; skipping track",
           stream->duration, stream->timescale, qtdemux->duration,
           qtdemux->timescale);
+/*shourd handle short stream*/
+#if 0
       if (new_stream)
         gst_qtdemux_stream_free (qtdemux, stream);
       return TRUE;
+#endif
     }
   }
 
