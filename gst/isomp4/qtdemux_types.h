@@ -43,6 +43,20 @@ typedef struct _QtNodeType QtNodeType;
 #define QT_FOURCC(a)  (GST_READ_UINT32_LE(a))
 #define QT_UINT64(a)  ((((guint64)QT_UINT32(a))<<32)|QT_UINT32(((guint8 *)a)+4))
 
+/* support new io read method
+ * NOTICE: the offset of buffer will be added
+ * after function was called
+ */
+guint8 QT_UINT8_EXT(guint8 ** buffer);
+guint16 QT_UINT16_EXT(guint8 ** buffer);
+guint32 QT_UINT24_EXT(guint8 ** buffer);
+guint32 QT_UINT32_EXT(guint8 ** buffer);
+guint64 QT_UINT64_EXT(guint8 ** buffer);
+guint32 QT_UINT32_EXT2(guint8 ** buffer, guint8 size);
+guint64 QT_UINT64_EXT2(guint8 ** buffer, guint8 size);
+
+#define VALID_FIELD_SIZE(field_size) ((field_size == 0) || (field_size == 4) || (field_size == 8))
+
 typedef enum {
   QT_FLAG_NONE      = (0),
   QT_FLAG_CONTAINER = (1 << 0)

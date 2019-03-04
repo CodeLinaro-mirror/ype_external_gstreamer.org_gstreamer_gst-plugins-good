@@ -311,6 +311,22 @@ G_BEGIN_DECLS
 #define FOURCC_trun     GST_MAKE_FOURCC('t','r','u','n')
 #define FOURCC_wma_     GST_MAKE_FOURCC('w','m','a',' ')
 
+/* HEIF */
+#define FOURCC_pict     GST_MAKE_FOURCC('p','i','c','t')
+#define FOURCC_iloc     GST_MAKE_FOURCC('i','l','o','c')
+#define FOURCC_ipco     GST_MAKE_FOURCC('i','p','c','o')
+#define FOURCC_iinf     GST_MAKE_FOURCC('i','i','n','f')
+#define FOURCC_infe     GST_MAKE_FOURCC('i','n','f','e')
+#define FOURCC_pitm     GST_MAKE_FOURCC('p','i','t','m')
+#define FOURCC_iprp     GST_MAKE_FOURCC('i','p','r','p')
+#define FOURCC_ipma     GST_MAKE_FOURCC('i','p','m','a')
+#define FOURCC_ispe     GST_MAKE_FOURCC('i','s','p','e')
+#define FOURCC_irot     GST_MAKE_FOURCC('i','r','o','t')
+#define FOURCC_iref     GST_MAKE_FOURCC('i','r','e','f')
+#define FOURCC_thmb     GST_MAKE_FOURCC('t','h','m','b')
+#define FOURCC_cdsc     GST_MAKE_FOURCC('c','d','s','c')
+#define FOURCC_dimg     GST_MAKE_FOURCC('d','i','m','g')
+
 /* MPEG DASH */
 #define FOURCC_tfdt     GST_MAKE_FOURCC('t','f','d','t')
 

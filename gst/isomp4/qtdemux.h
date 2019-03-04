@@ -54,6 +54,82 @@ typedef struct _GstQTDemux GstQTDemux;
 typedef struct _GstQTDemuxClass GstQTDemuxClass;
 typedef struct _QtDemuxStream QtDemuxStream;
 
+typedef struct _HeifImage HeifImage;
+typedef struct _Reference Reference;
+typedef struct _PropertyAssociation PropertyAssociation;
+typedef struct _PropertyAssociationEntry PropertyAssociationEntry;
+typedef struct _Property Property;
+typedef struct _HvcCProperty HvcCProperty;
+typedef struct _IspeProperty IspeProperty;
+typedef enum   _PROPERTY_ID PROPERTY_ID;
+typedef gint   heif_item_id;
+
+
+
+enum _PROPERTY_ID {
+  PROPERTY_ID_HVCC,
+  PROPERTY_ID_ISPE,
+};
+
+struct _Property {
+  PROPERTY_ID property_id;
+  gpointer pproperty;
+};
+
+struct _HvcCProperty {
+  GstBuffer *buf;
+  guint codec_data_size;
+};
+
+struct _IspeProperty {
+  guint32 image_width;
+  guint32 image_height;
+};
+
+struct _PropertyAssociationEntry {
+  heif_item_id item_ID;
+  GPtrArray *associations;  //PropertyAssociation
+};
+
+struct _PropertyAssociation {
+  gboolean essential;
+  gint property_index;
+};
+
+enum
+{
+  PROP_0,
+  PROP_HEIF_MODE,
+  PROP_SEEK_TO_IMAGE,
+};
+
+enum {
+  HEIF_MODE_PRIMARY_IMAGE_ONLY,
+  HEIF_MODE_MASTER_IMAGE_ONLY,
+  HEIF_MODE_THUMBNAIL_IMAGE_ONLY,
+  HEIF_MODE_MAX,
+};
+
+struct _Reference {
+  heif_item_id from_item_id;
+  GArray *to_item_id;
+};
+
+struct _HeifImage {
+  heif_item_id id;
+  gboolean  is_primary;
+  gboolean  is_thumbnail;
+  guint8  method;
+  GArray *extent_list;
+};
+
+typedef struct _Extent
+{
+  guint64 index;
+  guint64 offset;
+  guint64 length;
+} Extent;
+
 struct _GstQTDemux {
   GstElement element;
 
@@ -75,6 +151,7 @@ struct _GstQTDemux {
   GstBuffer *comp_brands;
   GNode *moov_node;
   GNode *moov_node_compressed;
+  GNode *meta_node;
 
   guint32 timescale;
   GstClockTime duration;
@@ -145,7 +222,7 @@ struct _GstQTDemux {
                       * requiring qtdemux to expose and create the streams */
   guint64 fragment_start;
   guint64 fragment_start_offset;
-    
+
   gint64 chapters_track_id;
 
   /* protection support */
@@ -155,6 +232,22 @@ struct _GstQTDemux {
   guint8 *cenc_aux_info_sizes;
   guint32 cenc_aux_sample_count;
 
+  /* heif support */
+  gboolean image_sequence;
+  gboolean is_heif_image;           /* set TRUE when it's image or image collection; heif image sequence, set FALSE; */
+  guint32  heif_mode;
+  gboolean need_idat;
+  guint32  iref_field_size;
+  guint32  seek_to_image_index;
+  guint32  primary_image_id;        /* primary image item id */
+  guint32  primary_image_index;     /* primary image index in master image list */
+  GPtrArray *image_list;            /* Image List */
+  GPtrArray *master_image_list;     /* master Image List */
+  GPtrArray *thumbnail_list;        /* thumbnail List */
+  GPtrArray *ref_image_list;        /* Reference List */
+  GHashTable *image_table;          /* image table */
+  GPtrArray *property_association_entry_list; /* PropertyAssociationEntry */
+  GArray *property_list;            /* Property List */
 };
 
 struct _GstQTDemuxClass {

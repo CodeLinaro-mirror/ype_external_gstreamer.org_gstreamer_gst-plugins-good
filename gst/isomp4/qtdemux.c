@@ -93,6 +93,10 @@
 #define QTDEMUX_SECONDS_FROM_1904_TO_1970 (((1970 - 1904) * (guint64) 365 + \
     QTDEMUX_LEAP_YEARS_FROM_1904_TO_1970) * QTDEMUX_SECONDS_PER_DAY)
 
+// To display the image collection smoothly, set per image duration to 0.5s
+#define QTDEMUX_HEIF_IMAGE_TIMESCALE (1000)
+#define QTDEMUX_HEIF_PER_IMAGE_DURATION (500)
+
 #define STREAM_IS_EOS(s) (s->time_position == GST_CLOCK_TIME_NONE)
 
 GST_DEBUG_CATEGORY (qtdemux_debug);
@@ -493,6 +497,8 @@ static GstFlowReturn gst_qtdemux_process_adapter (GstQTDemux * demux,
 
 static gboolean qtdemux_parse_moov (GstQTDemux * qtdemux,
     const guint8 * buffer, guint length);
+static gboolean qtdemux_parse_meta (GstQTDemux * qtdemux,
+    const guint8 * buffer, guint length);
 static gboolean qtdemux_parse_node (GstQTDemux * qtdemux, GNode * node,
     const guint8 * buffer, guint length);
 static gboolean qtdemux_parse_tree (GstQTDemux * qtdemux);
@@ -516,6 +522,8 @@ static GstCaps *qtdemux_generic_caps (GstQTDemux * qtdemux,
 
 static gboolean qtdemux_parse_samples (GstQTDemux * qtdemux,
     QtDemuxStream * stream, guint32 n);
+static gboolean qtdemux_parse_samples_for_heif (GstQTDemux * qtdemux,
+    QtDemuxStream * stream, guint32 index);
 static GstFlowReturn qtdemux_expose_streams (GstQTDemux * qtdemux);
 static void gst_qtdemux_stream_free (GstQTDemux * qtdemux,
     QtDemuxStream * stream);
@@ -537,6 +545,12 @@ static void check_update_duration (GstQTDemux * qtdemux, GstClockTime duration);
 static void gst_qtdemux_append_protection_system_id (GstQTDemux * qtdemux,
     const gchar * id);
 
+static void gst_qtdemux_set_property (GObject *object, guint prop_id,
+    const GValue *value, GParamSpec *spec);
+static void gst_qtdemux_get_property (GObject *object, guint prop_id,
+    GValue *value, GParamSpec *spec);
+
+
 static void
 gst_qtdemux_class_init (GstQTDemuxClass * klass)
 {
@@ -550,11 +564,27 @@ gst_qtdemux_class_init (GstQTDemuxClass * klass)
 
   gobject_class->dispose = gst_qtdemux_dispose;
 
+  gobject_class->set_property = gst_qtdemux_set_property;
+  gobject_class->get_property = gst_qtdemux_get_property;
+
   gstelement_class->change_state = GST_DEBUG_FUNCPTR (gst_qtdemux_change_state);
 #if 0
   gstelement_class->set_index = GST_DEBUG_FUNCPTR (gst_qtdemux_set_index);
   gstelement_class->get_index = GST_DEBUG_FUNCPTR (gst_qtdemux_get_index);
 #endif
+
+  g_object_class_install_property (gobject_class, PROP_HEIF_MODE,
+      g_param_spec_uint ("heif-mode", "heif mode",
+          "heif mode",
+          0, G_MAXUINT, 0,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
+  g_object_class_install_property (gobject_class, PROP_SEEK_TO_IMAGE,
+      g_param_spec_uint ("seek-to-image", "seek to image",
+          "seek to image",
+          0, G_MAXUINT, 0,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
+          GST_PARAM_MUTABLE_READY));
 
   gst_tag_register_musicbrainz_tags ();
 
@@ -616,8 +646,99 @@ gst_qtdemux_init (GstQTDemux * qtdemux)
   g_queue_init (&qtdemux->protection_event_queue);
   gst_segment_init (&qtdemux->segment, GST_FORMAT_TIME);
   qtdemux->flowcombiner = gst_flow_combiner_new ();
-
+  qtdemux->is_heif_image = FALSE;
+  qtdemux->heif_mode = HEIF_MODE_PRIMARY_IMAGE_ONLY;
+  qtdemux->seek_to_image_index = 0;
   GST_OBJECT_FLAG_SET (qtdemux, GST_ELEMENT_FLAG_INDEXABLE);
+}
+
+static void gst_qtdemux_set_property (GObject *object, guint prop_id,
+    const GValue *value, GParamSpec *spec)
+{
+    GstQTDemux *qtdemux = GST_QTDEMUX(object);
+
+    switch (prop_id) {
+        case PROP_HEIF_MODE:
+            qtdemux->heif_mode = g_value_get_uint (value);
+            if (qtdemux->seek_to_image_index) {
+              if (qtdemux->heif_mode != HEIF_MODE_PRIMARY_IMAGE_ONLY) {
+                qtdemux->heif_mode = HEIF_MODE_PRIMARY_IMAGE_ONLY;
+                GST_WARNING("only support seek in primary image mode, force set primary image mode");
+              }
+            }
+            break;
+        case PROP_SEEK_TO_IMAGE:
+            qtdemux->seek_to_image_index = g_value_get_uint (value);
+            GST_DEBUG("set seek_to_image_index:%d", qtdemux->seek_to_image_index);
+            /* only support seek in primary image mode */
+            qtdemux->heif_mode = HEIF_MODE_PRIMARY_IMAGE_ONLY;
+            break;
+        default:
+            break;
+    }
+}
+
+static void gst_qtdemux_get_property (GObject *object, guint prop_id,
+    GValue *value, GParamSpec *spec)
+{
+    GstQTDemux *qtdemux = GST_QTDEMUX(object);
+
+    switch (prop_id) {
+        case PROP_HEIF_MODE:
+            g_value_set_uint (value, qtdemux->heif_mode);
+            break;
+        case PROP_SEEK_TO_IMAGE:
+            g_value_set_uint (value, qtdemux->seek_to_image_index);
+            break;
+        default:
+            break;
+    }
+}
+
+static void
+destroy_heif_image_buffer(gpointer data)
+{
+  HeifImage *gstimgbuf = (HeifImage *)data;
+  if (gstimgbuf->extent_list) {
+    g_array_free (gstimgbuf->extent_list, TRUE);
+    gstimgbuf->extent_list = NULL;
+    GST_LOG("free image extent list");
+  }
+  if (gstimgbuf)
+    g_free (gstimgbuf);
+  GST_LOG("free image struct");
+}
+
+static void
+destroy_ref_image_list_buffer (gpointer data)
+{
+  Reference *thumb_ref = (Reference *) data;
+  if (thumb_ref && thumb_ref->to_item_id) {
+    g_array_free (thumb_ref->to_item_id, TRUE);
+    GST_LOG("free ref image list");
+    thumb_ref->to_item_id = NULL;
+  }
+
+  if (thumb_ref) {
+    g_free (thumb_ref);
+    GST_LOG("free reference");
+  }
+}
+
+static void
+destroy_property_association_entry_list_buffer (gpointer data)
+{
+  PropertyAssociationEntry *entry = (PropertyAssociationEntry *) data;
+  if (entry && entry->associations) {
+    g_ptr_array_free (entry->associations, TRUE);
+    entry->associations= NULL;
+    GST_LOG("free property association");
+  }
+
+  if (entry) {
+    g_free (entry);
+    GST_LOG("free property association entry list");
+  }
 }
 
 static void
@@ -629,6 +750,56 @@ gst_qtdemux_dispose (GObject * object)
     g_object_unref (G_OBJECT (qtdemux->adapter));
     qtdemux->adapter = NULL;
   }
+
+  /* The image object will be freed when image_table destory, so that no need to free
+   * image object when destory image_list/thumbnail_list/master_image_list.
+   */
+  if (qtdemux->image_table) {
+    g_hash_table_destroy (qtdemux->image_table);
+  }
+  if (qtdemux->image_list) {
+    g_ptr_array_free (qtdemux->image_list, TRUE);
+    qtdemux->image_list = NULL;
+  }
+  if (qtdemux->thumbnail_list) {
+    g_ptr_array_free (qtdemux->thumbnail_list, TRUE);
+    qtdemux->thumbnail_list = NULL;
+  }
+  if (qtdemux->master_image_list) {
+    g_ptr_array_free (qtdemux->master_image_list, TRUE);
+    qtdemux->thumbnail_list = NULL;
+  }
+
+  if (qtdemux->ref_image_list) {
+    g_ptr_array_free (qtdemux->ref_image_list, TRUE);
+    qtdemux->ref_image_list = NULL;
+  }
+  if (qtdemux->property_association_entry_list) {
+    g_ptr_array_free (qtdemux->property_association_entry_list, TRUE);
+  }
+  if (qtdemux->property_list) {
+    // separately free property in list
+    Property *prop;
+    HvcCProperty *hvcC;
+    IspeProperty *ispe;
+    for (int i=0; i<qtdemux->property_list->len; i++) {
+      prop = &g_array_index(qtdemux->property_list, Property, i);
+      if (prop->property_id == PROPERTY_ID_HVCC) {
+        hvcC = (HvcCProperty *)prop->pproperty;
+        if (hvcC->buf) {
+          gst_buffer_unref (hvcC->buf);
+          hvcC->buf = NULL;
+        }
+      } else if (prop->property_id == PROPERTY_ID_ISPE) {
+        if (prop->pproperty) {
+          g_free (prop->pproperty);
+          prop->pproperty = NULL;
+        }
+      }
+    }
+    g_array_free (qtdemux->property_list, TRUE);
+  }
+
   gst_flow_combiner_free (qtdemux->flowcombiner);
   g_queue_foreach (&qtdemux->protection_event_queue, (GFunc) gst_event_unref,
       NULL);
@@ -1988,6 +2159,8 @@ gst_qtdemux_reset (GstQTDemux * qtdemux, gboolean hard)
     qtdemux->n_sub_streams = 0;
     qtdemux->exposed = FALSE;
     qtdemux->fragmented = FALSE;
+    qtdemux->image_sequence = FALSE;
+    qtdemux->is_heif_image = FALSE;
     qtdemux->mss_mode = FALSE;
     gst_caps_replace (&qtdemux->media_caps, NULL);
     qtdemux->timescale = 0;
@@ -2425,6 +2598,14 @@ qtdemux_parse_ftyp (GstQTDemux * qtdemux, const guint8 * buffer, gint length)
     qtdemux->major_brand = QT_FOURCC (buffer + 8);
     GST_DEBUG_OBJECT (qtdemux, "major brand: %" GST_FOURCC_FORMAT,
         GST_FOURCC_ARGS (qtdemux->major_brand));
+    if (qtdemux->major_brand == GST_MAKE_FOURCC('m','i','f','1')) {
+      qtdemux->is_heif_image = TRUE;
+      qtdemux->image_table = g_hash_table_new_full (g_int_hash, g_int_equal, g_free, destroy_heif_image_buffer);
+      qtdemux->image_list = g_ptr_array_new ();
+      GST_DEBUG_OBJECT (qtdemux, "It is a heif image:%d", qtdemux->is_heif_image);
+    } else if (qtdemux->major_brand == GST_MAKE_FOURCC('m','s','f','1')) {
+      qtdemux->image_sequence = TRUE;
+    }
     if (qtdemux->comp_brands)
       gst_buffer_unref (qtdemux->comp_brands);
     buf = qtdemux->comp_brands = gst_buffer_new_and_alloc (length - 16);
@@ -3839,7 +4020,6 @@ gst_qtdemux_loop_state_header (GstQTDemux * qtdemux)
     extract_initial_length_and_fourcc (map.data, map.size, &length, &fourcc);
   gst_buffer_unmap (buf, &map);
   gst_buffer_unref (buf);
-
   /* maybe we already got most we needed, so only consider this eof */
   if (G_UNLIKELY (length == 0)) {
     GST_ELEMENT_WARNING (qtdemux, STREAM, DEMUX,
@@ -3888,7 +4068,6 @@ gst_qtdemux_loop_state_header (GstQTDemux * qtdemux)
         qtdemux->offset = add_offset (qtdemux->offset, length);
         goto beach;
       }
-
       ret = gst_pad_pull_range (qtdemux->sinkpad, cur_offset, length, &moov);
       if (ret != GST_FLOW_OK)
         goto beach;
@@ -3959,6 +4138,81 @@ gst_qtdemux_loop_state_header (GstQTDemux * qtdemux)
       gst_buffer_unref (ftyp);
       break;
     }
+    case FOURCC_meta:
+    {
+      GstBuffer *meta = NULL;
+
+      GST_DEBUG_OBJECT (qtdemux, "start parse meta length:%llu", length);
+      ret = gst_pad_pull_range (qtdemux->sinkpad, cur_offset, length, &meta);
+      if (ret != GST_FLOW_OK)
+        goto beach;
+      gst_buffer_map (meta, &map, GST_MAP_READ);
+
+      if (length != map.size) {
+        /* Some files have a 'meta' atom at the end of the file which contains
+         * a terminal 'free' atom where the body of the atom is missing.
+         * Check for, and permit, this special case.
+         */
+        GST_DEBUG_OBJECT (qtdemux, "should not been here");
+        if (map.size >= 8) {
+          guint8 *final_data = map.data + (map.size - 8);
+          guint32 final_length = QT_UINT32 (final_data);
+          guint32 final_fourcc = QT_FOURCC (final_data + 4);
+
+          if (final_fourcc == FOURCC_free
+              && map.size + final_length - 8 == length) {
+            /* Ok, we've found that special case. Allocate a new buffer with
+             * that free atom actually present. */
+            GstBuffer *newmeta = gst_buffer_new_and_alloc (length);
+            gst_buffer_fill (newmeta, 0, map.data, map.size);
+            gst_buffer_memset (newmeta, map.size, 0, final_length - 8);
+            gst_buffer_unmap (meta, &map);
+            gst_buffer_unref (meta);
+            meta = newmeta;
+            gst_buffer_map (meta, &map, GST_MAP_READ);
+          }
+        }
+      }
+
+      if (length != map.size) {
+        GST_ELEMENT_ERROR (qtdemux, STREAM, DEMUX,
+            (_("This file is incomplete and cannot be played.")),
+            ("We got less than expected (received %" G_GSIZE_FORMAT
+                ", wanted %u, offset %" G_GUINT64_FORMAT ")", map.size,
+                (guint) length, cur_offset));
+        gst_buffer_unmap (meta, &map);
+        gst_buffer_unref (meta);
+        ret = GST_FLOW_ERROR;
+        goto beach;
+      }
+      qtdemux->offset += length;
+      if (qtdemux->is_heif_image) {
+        if((qtdemux->heif_mode == HEIF_MODE_MASTER_IMAGE_ONLY)
+        || (qtdemux->heif_mode == HEIF_MODE_PRIMARY_IMAGE_ONLY)) {
+          GST_DEBUG_OBJECT (qtdemux, "create new stream for image heif");
+          // create new stream for image heif
+          gchar *codec = NULL;
+          QtDemuxStream *stream = _create_stream ();
+          stream->caps = qtdemux_video_caps(qtdemux, stream, FOURCC_hvc1, NULL, &codec);
+          if (codec) {
+            g_free (codec);
+            codec = NULL;
+          }
+          qtdemux->streams[qtdemux->n_streams] = stream;
+          qtdemux->n_streams++;
+          stream->track_id = qtdemux->n_streams;
+        }
+
+        qtdemux_parse_meta (qtdemux, map.data, length);
+        qtdemux_node_dump (qtdemux, qtdemux->meta_node);
+
+        g_node_destroy (qtdemux->meta_node);
+        gst_buffer_unmap (meta, &map);
+        gst_buffer_unref (meta);
+        qtdemux->meta_node = NULL;
+      }
+      break;
+    }
     case FOURCC_uuid:
     {
       GstBuffer *uuid = NULL;
@@ -4008,7 +4262,9 @@ gst_qtdemux_loop_state_header (GstQTDemux * qtdemux)
   }
 
 beach:
-  if (ret == GST_FLOW_EOS && (qtdemux->got_moov || qtdemux->media_caps)) {
+  // here, EOS means the end of header
+  // normal image heif doesnot have moov
+  if (ret == GST_FLOW_EOS && (qtdemux->got_moov || qtdemux->media_caps || qtdemux->is_heif_image)) {
     /* digested all data, show what we have */
     qtdemux_prepare_streams (qtdemux);
     ret = qtdemux_expose_streams (qtdemux);
@@ -4534,15 +4790,22 @@ gst_qtdemux_prepare_current_sample (GstQTDemux * qtdemux,
     while (stream->sample_index >= stream->n_samples);
   }
 
-  if (!qtdemux_parse_samples (qtdemux, stream, stream->sample_index)) {
-    GST_LOG_OBJECT (qtdemux, "Parsing of index %u failed!",
+  if(!qtdemux->is_heif_image) {
+    if (!qtdemux_parse_samples (qtdemux, stream, stream->sample_index)) {
+      GST_LOG_OBJECT (qtdemux, "Parsing of index %u failed!",
+          stream->sample_index);
+      return FALSE;
+    }
+  } else {
+    if (!qtdemux_parse_samples_for_heif (qtdemux, stream, stream->sample_index)) {
+      GST_LOG_OBJECT (qtdemux, "Parsing of index %u failed!",
         stream->sample_index);
-    return FALSE;
+      return FALSE;
+    }
   }
 
   /* now get the info for the sample we're at */
   sample = &stream->samples[stream->sample_index];
-
   *dts = QTSAMPLE_DTS (stream, sample);
   *pts = QTSAMPLE_PTS (stream, sample);
   *offset = sample->offset;
@@ -4594,15 +4857,22 @@ gst_qtdemux_advance_sample (GstQTDemux * qtdemux, QtDemuxStream * stream)
   if (G_UNLIKELY (stream->sample_index >= stream->n_samples))
     goto next_segment;
 
-  if (!qtdemux_parse_samples (qtdemux, stream, stream->sample_index)) {
-    GST_LOG_OBJECT (qtdemux, "Parsing of index %u failed!",
+  if(!qtdemux->is_heif_image) {
+    if (!qtdemux_parse_samples (qtdemux, stream, stream->sample_index)) {
+      GST_LOG_OBJECT (qtdemux, "Parsing of index %u failed!",
+          stream->sample_index);
+      return;
+    }
+  } else {
+    if (!qtdemux_parse_samples_for_heif (qtdemux, stream, stream->sample_index)) {
+                GST_LOG_OBJECT (qtdemux, "Parsing of index %u failed!",
         stream->sample_index);
-    return;
+      return;
+    }
   }
 
   /* get next sample */
   sample = &stream->samples[stream->sample_index];
-
   /* see if we are past the segment */
   if (G_UNLIKELY (QTSAMPLE_DTS (stream, sample) >= segment->media_stop))
     goto next_segment;
@@ -5209,7 +5479,6 @@ gst_qtdemux_loop_state_movie (GstQTDemux * qtdemux)
 
     stream = qtdemux->streams[i];
     position = stream->time_position;
-
     /* position of -1 is EOS */
     if (position != GST_CLOCK_TIME_NONE && position < min_time) {
       min_time = position;
@@ -5329,8 +5598,8 @@ gst_qtdemux_loop_state_movie (GstQTDemux * qtdemux)
     gst_buffer_unref (aux_info);
   }
 
-  GST_LOG_OBJECT (qtdemux, "reading %d bytes @ %" G_GUINT64_FORMAT, size,
-      offset);
+  GST_LOG_OBJECT (qtdemux, "reading %d bytes @ %" G_GUINT64_FORMAT " offset_in_sample:%d", size,
+      offset, stream->offset_in_sample);
 
   if (stream->use_allocator) {
     /* if we have a per-stream allocator, use it */
@@ -6546,6 +6815,150 @@ invalid_compression:
 }
 
 static gboolean
+qtdemux_parse_meta (GstQTDemux * qtdemux, const guint8 * buffer, guint length)
+{
+  qtdemux->meta_node = g_node_new ((guint8 *) buffer);
+
+  guint master_image_hvcC_propety_index;
+  guint thumbnail_hvcC_propety_index;
+  HvcCProperty *hvcC_property;
+  HeifImage *image;
+  PropertyAssociationEntry *entry;
+  PropertyAssociation *associations;
+  Property* property;
+  gint i = 0;
+  gint j = 0;
+  /* counts as header data */
+  qtdemux->header_size += length;
+
+  GST_DEBUG_OBJECT (qtdemux, "parsing 'meta' atom");
+  qtdemux_parse_node (qtdemux, qtdemux->meta_node, buffer, length);
+  gint stream_index = 0;
+  guint image_index = 0;
+
+  /* finished parsing the header info of heif */
+  if (qtdemux->is_heif_image) {
+    if((qtdemux->heif_mode == HEIF_MODE_MASTER_IMAGE_ONLY)
+    || (qtdemux->heif_mode == HEIF_MODE_PRIMARY_IMAGE_ONLY)) {
+      GPtrArray *master_image_list = g_ptr_array_new ();
+
+      for (guint i=0; i<qtdemux->image_list->len; i++) {
+          image = (HeifImage*)g_ptr_array_index(qtdemux->image_list, i);
+          if (!image->is_thumbnail) {
+              g_ptr_array_add(master_image_list, image);
+          }
+          if (qtdemux->heif_mode == HEIF_MODE_PRIMARY_IMAGE_ONLY) {
+            // for some heif files, the primary image is thumbnail, it's not recommended according to spec
+            if ((image->id == qtdemux->primary_image_id) && (image->is_thumbnail == FALSE)) {
+              qtdemux->primary_image_index = i;
+              image_index = i;
+            }
+          }
+      }
+      qtdemux->master_image_list = master_image_list;
+      guint nb_master_image = master_image_list->len;
+      if (qtdemux->seek_to_image_index > nb_master_image) {
+        GST_WARNING_OBJECT (qtdemux, "image index too large, can't seek that, force to show primary image");
+        qtdemux->seek_to_image_index = qtdemux->primary_image_index;
+      } else {
+        image_index = qtdemux->seek_to_image_index;
+        GST_DEBUG_OBJECT (qtdemux, "seek to image_index:%d", image_index);
+      }
+
+      if (qtdemux->heif_mode == HEIF_MODE_PRIMARY_IMAGE_ONLY) {
+        /* when it's in the primary mode, only display the primary image */
+        nb_master_image = 1;
+      }
+
+      qtdemux->streams[stream_index]->samples = g_try_new0 (QtDemuxSample, nb_master_image);
+      if (!qtdemux->streams[stream_index]->samples) {
+          GST_WARNING_OBJECT (qtdemux, "failed to allocate %d samples", nb_master_image);
+          return FALSE;
+      }
+      qtdemux->streams[stream_index]->timescale = QTDEMUX_HEIF_IMAGE_TIMESCALE;
+      qtdemux->streams[stream_index]->duration = nb_master_image * QTDEMUX_HEIF_PER_IMAGE_DURATION;
+      /* each item for each stream */
+      qtdemux->streams[stream_index]->n_samples = nb_master_image;
+      GST_WARNING_OBJECT (qtdemux, "number image:%d dur:%d", nb_master_image, qtdemux->streams[stream_index]->duration);
+
+      image = (HeifImage*)g_ptr_array_index(qtdemux->master_image_list, image_index);
+
+      for (i=0; i<qtdemux->property_association_entry_list->len; i++) {
+          entry = (PropertyAssociationEntry *)g_ptr_array_index(qtdemux->property_association_entry_list, i);
+          for (j=0; j<entry->associations->len; j++) {
+              associations = (PropertyAssociation *)g_ptr_array_index(entry->associations, j);
+              GST_DEBUG_OBJECT (qtdemux, "item_ID:0x%x property_index:%d image id:%d len:%d len:%d",
+              entry->item_ID, associations->property_index, image->id, qtdemux->property_association_entry_list->len, entry->associations->len);
+              if ((entry->item_ID == image->id) && (associations->essential == TRUE)) {
+                  GST_DEBUG_OBJECT (qtdemux, "match out");
+                  goto OUT1;
+              }
+          }
+      }
+OUT1:
+      /* FIXME: don't support the resolution change of master image
+       *  notice: property index base on 1
+       */
+      master_image_hvcC_propety_index = associations->property_index - 1;
+      property = &g_array_index (qtdemux->property_list, Property, master_image_hvcC_propety_index);
+      GST_DEBUG_OBJECT (qtdemux, "master_image_hvcC_propety_index:%d", master_image_hvcC_propety_index);
+      hvcC_property = (HvcCProperty *)property->pproperty;
+      gst_codec_utils_h265_caps_set_level_tier_and_profile(qtdemux->streams[0]->caps, hvcC_property->buf, hvcC_property->codec_data_size);
+      gst_caps_set_simple (qtdemux->streams[0]->caps, "codec_data", GST_TYPE_BUFFER, hvcC_property->buf, NULL);
+      stream_index++;
+
+    }
+
+    if (qtdemux->heif_mode == HEIF_MODE_THUMBNAIL_IMAGE_ONLY) {
+      if (!qtdemux->streams[stream_index]) {
+        GST_ERROR_OBJECT (qtdemux, "!!should not be happened");
+        GST_ELEMENT_ERROR (qtdemux, STREAM, DEMUX,
+        (NULL), ("This file does not contain thumbnail,"
+        "so doesn't work in thumbnail mode, please change to other mode"));
+        return FALSE;
+      }
+
+      qtdemux->streams[stream_index]->samples = g_try_new0 (QtDemuxSample, qtdemux->thumbnail_list->len);
+      if (!qtdemux->streams[stream_index]->samples) {
+          GST_WARNING_OBJECT (qtdemux, "failed to allocate %d samples", qtdemux->thumbnail_list->len);
+          return FALSE;
+      }
+
+      qtdemux->streams[stream_index]->timescale = QTDEMUX_HEIF_IMAGE_TIMESCALE;
+      qtdemux->streams[stream_index]->duration = qtdemux->thumbnail_list->len * QTDEMUX_HEIF_PER_IMAGE_DURATION;
+      qtdemux->streams[stream_index]->n_samples = qtdemux->thumbnail_list->len; // each item for each stream
+      GST_WARNING_OBJECT (qtdemux, "number thumbnail:%d dur:%d", qtdemux->thumbnail_list->len, qtdemux->streams[stream_index]->duration);
+      image = (HeifImage*)g_ptr_array_index(qtdemux->thumbnail_list, 0);
+
+      for (i=0; i<qtdemux->property_association_entry_list->len; i++) {
+          entry = (PropertyAssociationEntry *)g_ptr_array_index(qtdemux->property_association_entry_list, i);
+          for (j=0; j<entry->associations->len; j++) {
+              associations = (PropertyAssociation *)g_ptr_array_index(entry->associations, j);
+              GST_DEBUG_OBJECT (qtdemux, "item_ID:0x%x property_index:%d image id:%d len:%d len:%d",
+              entry->item_ID, associations->property_index, image->id, qtdemux->property_association_entry_list->len, entry->associations->len);
+              if ((entry->item_ID == image->id) && (associations->essential == TRUE)) {
+                  GST_DEBUG_OBJECT (qtdemux, "match out");
+                  goto OUT2;
+              }
+          }
+      }
+OUT2:
+      // notice: property index base on 1
+      thumbnail_hvcC_propety_index = associations->property_index - 1;
+      property = &g_array_index (qtdemux->property_list, Property, thumbnail_hvcC_propety_index);
+      GST_DEBUG_OBJECT (qtdemux, "thumbnail_hvcC_propety_index:%d", thumbnail_hvcC_propety_index);
+      hvcC_property = (HvcCProperty *)property->pproperty;
+      gst_codec_utils_h265_caps_set_level_tier_and_profile(qtdemux->streams[stream_index]->caps, hvcC_property->buf, hvcC_property->codec_data_size);
+      gst_caps_set_simple (qtdemux->streams[stream_index]->caps, "codec_data", GST_TYPE_BUFFER, hvcC_property->buf, NULL);
+      stream_index++;
+    }
+  }
+
+  return TRUE;
+
+}
+
+static gboolean
 qtdemux_parse_container (GstQTDemux * qtdemux, GNode * node, const guint8 * buf,
     const guint8 * end)
 {
@@ -6881,6 +7294,339 @@ qtdemux_parse_node (GstQTDemux * qtdemux, GNode * node, const guint8 * buffer,
       case FOURCC_enca:
       {
         qtdemux_parse_container (qtdemux, node, buffer + 36, end);
+        break;
+      }
+      case FOURCC_ipco:
+      {
+        qtdemux->property_association_entry_list = g_ptr_array_new ();
+        g_ptr_array_set_free_func (qtdemux->property_association_entry_list,
+          (GDestroyNotify)destroy_property_association_entry_list_buffer);
+        qtdemux->property_list = g_array_new(FALSE, FALSE, sizeof(Property));
+        qtdemux_parse_container (qtdemux, node, buffer + 8, end);
+        GST_DEBUG_OBJECT (qtdemux, "new property list for ipco atom");
+        break;
+      }
+      case FOURCC_iloc:
+      {
+        guint8 version = 0;
+        guint32 flag = 0;
+        guint8 offset_size = 0;
+        guint8 base_offset_size = 0;
+        guint16 extent_count = 0;
+        guint8 length_size = 0;
+        guint8 index_size = 0;
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        buffer += 8;
+
+        version = QT_UINT8_EXT (&buffer);
+        flag = QT_UINT24_EXT (&buffer);
+
+        offset_size = QT_UINT8_EXT(&buffer);
+        base_offset_size = QT_UINT8_EXT(&buffer);
+
+        length_size = (offset_size & 0x0F);
+
+        if (version == 1 || version == 2)
+          index_size = (base_offset_size & 0x0F);
+
+        GST_DEBUG_OBJECT (qtdemux, "iloc version:%d offset_size:0x%x, base_offset_size:0x%x"
+            " length_size:0x%x index_size:0x%x", version, offset_size, base_offset_size, length_size, index_size);
+
+        offset_size >>= 4;
+        base_offset_size >>= 4;
+
+        if (!VALID_FIELD_SIZE(offset_size) ||
+            !VALID_FIELD_SIZE(base_offset_size) ||
+            !VALID_FIELD_SIZE(length_size) ||
+            !VALID_FIELD_SIZE(index_size)) {
+          return FALSE;
+        }
+
+        guint32 item_count = 0;
+        guint8  field_size = version < 2 ? 2 : 4;
+
+        item_count = QT_UINT32_EXT2(&buffer, field_size);
+
+        GST_DEBUG_OBJECT (qtdemux, "iloc item_count:%d field_size:%d", item_count, field_size);
+
+        while(item_count--)
+        {
+            gint item_id;
+            item_id = QT_UINT32_EXT2(&buffer, field_size);
+
+            guint8 construction_method = 0;
+            if (version == 1 || version == 2) {
+              guint8 buf[2];
+              buf[0] = QT_UINT8_EXT(&buffer);
+              buf[1] = QT_UINT8_EXT(&buffer);
+
+              construction_method = (buf[1] & 0x0F);
+              qtdemux->need_idat = (construction_method == 1);
+              // FIXME: need support idat
+            }
+
+            guint16 data_ref_index;
+
+            data_ref_index = QT_UINT16_EXT(&buffer);
+            GST_DEBUG_OBJECT (qtdemux, "iloc data_ref_index:0x%x", data_ref_index);
+            if (data_ref_index != 0)
+              return FALSE;
+
+            guint64 base_offset = 0;
+            if (base_offset_size != 0) {
+                base_offset = (guint64)QT_UINT64_EXT2(&buffer, base_offset_size);
+            }
+
+            gint *key = g_new0 (gint, 1);
+            *key = item_id;
+            HeifImage *image = g_hash_table_lookup(qtdemux->image_table, key);
+            if(!image) {
+                image = g_malloc0(sizeof(HeifImage));
+                g_hash_table_insert(qtdemux->image_table, key, image);
+                image->id = item_id;
+                GST_DEBUG_OBJECT (qtdemux, "iloc create image item id:0x%x", item_id);
+            }
+
+            image->extent_list = g_array_new(FALSE, FALSE, sizeof(Extent));
+
+            image->id = item_id;
+            image->method = construction_method;
+
+            g_ptr_array_add(qtdemux->image_list, (gpointer)image);
+            extent_count = QT_UINT16_EXT(&buffer);
+
+            if (extent_count > 1 && (!offset_size || !length_size))
+              return FALSE;
+
+            GST_DEBUG_OBJECT (qtdemux, "iloc item_id:0x%x base_offset:0x%llx extent_count:%d",
+              item_id, base_offset, (guint)extent_count);
+
+            while (extent_count--) {
+              Extent ext;
+
+              if ((version == 1 || version == 2) && (index_size > 0)) {
+                ext.index = (guint64)QT_UINT64_EXT2(&buffer, index_size);
+              }
+
+              if (offset_size) {
+                ext.offset = (guint64)QT_UINT64_EXT2(&buffer, offset_size) + base_offset;
+              }
+
+              if (length_size) {
+                ext.length = (guint64)QT_UINT64_EXT2(&buffer, length_size);
+              }
+              GST_DEBUG_OBJECT (qtdemux, "iloc Extent index:0x%llx offset:0x%llx length:0x%llx",
+                ext.index, ext.offset, ext.length);
+              g_array_append_val(image->extent_list, ext);
+            }
+        }
+        break;
+      }
+      case FOURCC_iinf:
+      {
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        buffer += 8;
+        guint8 version = QT_UINT8_EXT (&buffer);
+        guint32 flag = QT_UINT24_EXT (&buffer);
+        guint32 entry_count = 0;
+        guint8 field_size = (version == 0) ? 2 : 4;
+        entry_count = QT_UINT32_EXT2(&buffer, field_size);
+        GST_DEBUG_OBJECT (qtdemux, "iinf entry_count:%u", entry_count);
+        break;
+      }
+      case FOURCC_pitm:
+      {
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        buffer += 8;
+        guint8 version = QT_UINT8_EXT (&buffer);
+        guint32 flag = QT_UINT24_EXT (&buffer);
+
+        qtdemux->primary_image_id = (version == 0 ?
+            QT_UINT16_EXT (&buffer): QT_UINT32_EXT (&buffer));
+
+        GST_DEBUG_OBJECT (qtdemux, "pitm primary id:0x%x", qtdemux->primary_image_id);
+        break;
+      }
+      case FOURCC_iprp:
+      {
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        qtdemux_parse_container (qtdemux, node, buffer+8, end);
+        break;
+      }
+      case FOURCC_hvcC:
+      {
+        HvcCProperty *hvcC_property = g_malloc0(sizeof(HvcCProperty));
+
+        /* parse, if found */
+        GstBuffer *buf;
+        // minus 4 bytes since 4 bytes of fourcc
+        guint32 codec_data_size = length - 4;
+        GST_DEBUG_OBJECT (qtdemux, "found hvcC codec_data in ipco");
+
+        /* First 4 bytes are the length of the atom, the next 4 bytes
+         * are the fourcc, the next 1 byte is the version, and the
+         * subsequent bytes are sequence parameter set like data. */
+        buf = gst_buffer_new_and_alloc (codec_data_size);
+        gst_buffer_fill (buf, 0, buffer + 0x8, codec_data_size);
+        hvcC_property->buf = buf;
+        hvcC_property->codec_data_size = codec_data_size;
+        Property property;
+        property.property_id = PROPERTY_ID_HVCC;
+        property.pproperty = (gpointer) hvcC_property;
+        g_array_append_val(qtdemux->property_list, property);
+        break;
+      }
+      case FOURCC_iref:
+      {
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        buffer += 8;
+        guint8 version = QT_UINT8_EXT (&buffer);
+        guint32 flag = QT_UINT24_EXT (&buffer);
+        qtdemux->iref_field_size = version ? 4 : 2;
+
+        // be careful about the buffer addr
+        qtdemux_parse_container (qtdemux, node, buffer, end);
+        break;
+      }
+      case FOURCC_thmb:
+      {
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        buffer += 8;
+
+        guint32 from_item_id;
+        guint32 to_item_id_count;
+        guint32 to_item_id;
+        from_item_id = QT_UINT32_EXT2 (&buffer, qtdemux->iref_field_size);
+        GST_ERROR_OBJECT (qtdemux, "thumbnail image:0x%x", from_item_id);
+        if (!qtdemux->thumbnail_list) {
+          qtdemux->thumbnail_list = g_ptr_array_new ();
+          // Only enable thumbnaii mode, create stream for thumbnail.
+          // One heif image may contain multi thumbnails
+          if (qtdemux->heif_mode == HEIF_MODE_THUMBNAIL_IMAGE_ONLY) {
+            GST_DEBUG_OBJECT (qtdemux, "create new stream for thumbnail");
+            // create new stream for image heif
+            gchar *codec = NULL;
+            QtDemuxStream *stream = _create_stream ();
+
+            stream->caps = qtdemux_video_caps(qtdemux, stream, FOURCC_hvc1, NULL, &codec);
+            if (codec) {
+              g_free (codec);
+              codec = NULL;
+            }
+            qtdemux->streams[qtdemux->n_streams] = stream;
+            qtdemux->n_streams++;
+            stream->track_id = qtdemux->n_streams;
+          }
+        }
+
+        HeifImage *thumbnail;
+        thumbnail = (HeifImage *) g_hash_table_lookup(qtdemux->image_table, &from_item_id);
+        if(thumbnail) {
+            thumbnail->is_thumbnail = TRUE;
+        } else {
+            GST_ERROR_OBJECT (qtdemux, "the thumbnail image not be found");
+            break;
+        }
+        // FIXME: not found, new thumbnail image
+        g_ptr_array_add(qtdemux->thumbnail_list, thumbnail);
+
+        to_item_id_count = QT_UINT16_EXT (&buffer);
+        Reference *thumb_ref = g_malloc0(sizeof(Reference));
+        thumb_ref->to_item_id = g_array_new(FALSE, FALSE, sizeof(heif_item_id));
+        thumb_ref->from_item_id = from_item_id;
+        for(int i=0; i<to_item_id_count; i++) {
+            to_item_id = QT_UINT32_EXT2 (&buffer, qtdemux->iref_field_size);
+            GST_DEBUG_OBJECT (qtdemux, "thumb from 0x%x to 0x%x", from_item_id, to_item_id);
+            g_array_append_val(thumb_ref->to_item_id, to_item_id);
+        }
+        //FIXME: need refine the struct of Reference
+        if(!qtdemux->ref_image_list) {
+            qtdemux->ref_image_list = g_ptr_array_new ();
+            g_ptr_array_set_free_func (qtdemux->ref_image_list, (GDestroyNotify) destroy_ref_image_list_buffer);
+        }
+        g_ptr_array_add(qtdemux->ref_image_list, thumb_ref);
+
+        break;
+      }
+      case FOURCC_dimg:
+      {
+        if (qtdemux->heif_mode == HEIF_MODE_PRIMARY_IMAGE_ONLY) {
+          GST_ELEMENT_ERROR (qtdemux, STREAM, DEMUX,
+              (NULL), ("Some drived image has different resolution with other images in file,"
+              "it doesn't work in primary image mode, please change to other mode."));
+          return FALSE;
+        }
+        break;
+      }
+      case FOURCC_ispe:
+      {
+        IspeProperty *ispe_property = g_malloc0(sizeof(IspeProperty));
+        // skip 8 bytes: 4 bytes size, 4 byte fourcc
+        buffer += 8;
+        guint8 version = QT_UINT8_EXT (&buffer);
+        guint32 flag = QT_UINT24_EXT (&buffer);
+
+        ispe_property->image_width = QT_UINT32_EXT (&buffer);
+        ispe_property->image_height = QT_UINT32_EXT (&buffer);
+
+        Property property;
+        property.property_id = PROPERTY_ID_ISPE;
+        property.pproperty = (gpointer) ispe_property;
+        g_array_append_val(qtdemux->property_list, property);
+
+        break;
+      }
+      case FOURCC_ipma:
+      {
+        buffer += 8;
+        guint8 version = QT_UINT8_EXT (&buffer);
+        guint32 flag = QT_UINT24_EXT (&buffer);
+
+        guint32 entry_count = QT_UINT32_EXT (&buffer);
+        guint32 item_ID;
+        guint16 property_index;
+        guint8 field_size = (version < 1? 2 : 4);
+        PropertyAssociationEntry *entry = NULL;
+        GST_INFO_OBJECT (qtdemux, "ipma entry_count:%d", entry_count);
+        for(int i=0; i<entry_count; i++) {
+          entry = g_malloc0(sizeof(PropertyAssociationEntry));
+          entry->item_ID = QT_UINT32_EXT2 (&buffer, field_size);
+
+          entry->associations = g_ptr_array_new ();
+          guint8 association_count = QT_UINT8_EXT (&buffer);
+          PropertyAssociation *property_association = g_new0(PropertyAssociation, association_count);
+
+          gboolean essential;
+          guint16 bytes;
+          for (int j=0; j<association_count; j++) {
+              bytes = 0;
+              if(flag & 1) {
+                  bytes = QT_UINT16_EXT (&buffer);
+                  property_association[j].essential = !!(bytes & 0x8000);
+                  property_association[j].property_index = bytes & 0x7FFF;
+              } else {
+                  bytes = QT_UINT8_EXT (&buffer);
+                  property_association[j].essential = !!(bytes & 0x80);
+                  property_association[j].property_index = bytes & 0x7F;
+              }
+              GST_INFO_OBJECT (qtdemux, "association property_index:%d essential:%d",
+                  property_association[j].property_index, (gint)property_association[j].essential);
+              g_ptr_array_add(entry->associations, property_association + j);
+          }
+
+          g_ptr_array_add(qtdemux->property_association_entry_list, entry);
+        }
+
+        gint i = 0, j = 0;
+        PropertyAssociation *associations;
+        for (i=0; i<qtdemux->property_association_entry_list->len; i++) {
+            entry = (PropertyAssociationEntry *)g_ptr_array_index(qtdemux->property_association_entry_list, i);
+            for (j=0; j<entry->associations->len; j++) {
+                associations = (PropertyAssociation *)g_ptr_array_index(entry->associations, j);
+                GST_INFO_OBJECT (qtdemux, "item_ID:0x%x property_index:%d len:%d len:%d",
+                entry->item_ID, associations->property_index, qtdemux->property_association_entry_list->len, entry->associations->len);
+            }
+        }
         break;
       }
       default:
@@ -7754,6 +8500,65 @@ no_samples:
     }
   }
 }
+
+static gboolean
+qtdemux_parse_samples_for_heif (GstQTDemux * qtdemux, QtDemuxStream * stream, guint32 index)
+{
+    QtDemuxSample *samples, *first, *cur, *last;
+    gint i;
+    guint32 sample_index = index;
+    HeifImage *image;
+    Extent *ext = NULL;
+
+    if (qtdemux->heif_mode == HEIF_MODE_PRIMARY_IMAGE_ONLY) {
+      image = g_ptr_array_index (qtdemux->master_image_list, qtdemux->primary_image_index);
+      GST_DEBUG_OBJECT (qtdemux, "primary mode index:%d", qtdemux->primary_image_index);
+    } else if (qtdemux->heif_mode == HEIF_MODE_MASTER_IMAGE_ONLY) {
+      image = g_ptr_array_index (qtdemux->master_image_list, sample_index);
+    } else if (qtdemux->heif_mode == HEIF_MODE_THUMBNAIL_IMAGE_ONLY) {
+      image = g_ptr_array_index (qtdemux->thumbnail_list, sample_index);
+    } else {
+      GST_ERROR_OBJECT (qtdemux, "error heic mode");
+      return FALSE;
+    }
+
+    if(!image) {
+      GST_ERROR_OBJECT (qtdemux, "not found image");
+      return FALSE;
+    } else {
+      ext = &g_array_index(image->extent_list, Extent, 0);
+      stream->samples[sample_index].offset = ext->offset;
+      stream->samples[sample_index].size   = ext->length;
+      stream->samples[sample_index].keyframe = TRUE;
+      stream->samples[sample_index].timestamp = sample_index * QTDEMUX_HEIF_PER_IMAGE_DURATION;
+      stream->samples[sample_index].duration = QTDEMUX_HEIF_PER_IMAGE_DURATION;
+      /* FIXME: every frame duration is 0.5s */
+      GST_DEBUG_OBJECT (qtdemux, "parse sample i:%llu offset:0x%llx->0x%llx len:0x%llx ts:%llu", sample_index,
+          ext->offset, stream->samples[sample_index].offset, ext->length, stream->samples[sample_index].timestamp);
+    }
+
+    /* no segments, create one to play the complete trak */
+    if (stream->n_segments == 0) {
+      if (stream->segments == NULL)
+        stream->segments = g_new (QtDemuxSegment, 1);
+
+      stream->segments[0].time = 0;
+      stream->segments[0].stop_time = QTSTREAMTIME_TO_GSTTIME(stream, stream->duration);
+      stream->segments[0].duration = QTSTREAMTIME_TO_GSTTIME(stream, stream->duration);
+      stream->segments[0].media_start = 0;
+      stream->segments[0].media_stop = QTSTREAMTIME_TO_GSTTIME(stream, stream->duration);
+      stream->segments[0].rate = 1.0;
+      stream->segments[0].trak_media_start = 0;
+
+      stream->n_segments = 1;
+      stream->dummy_segment = TRUE;
+    }
+
+    GST_DEBUG_OBJECT (qtdemux, "using %d segments", stream->n_segments);
+
+    return TRUE;
+}
+
 
 /* collect samples from the next sample to be parsed up to sample @n for @stream
  * by reading the info from @stbl
@@ -8944,8 +9749,11 @@ qtdemux_parse_trak (GstQTDemux * qtdemux, GNode * trak)
     }
   }
 
-  /* fragmented files may have bogus duration in moov */
-  if (!qtdemux->fragmented &&
+  /* fragmented files may have bogus duration in moov
+   * heif image sequence may also have bogus duration in moov
+   */
+  if (!qtdemux->image_sequence &&
+      !qtdemux->fragmented &&
       qtdemux->duration != G_MAXINT64 && stream->duration != G_MAXINT32) {
     guint64 tdur1, tdur2;
 
@@ -9076,7 +9884,7 @@ qtdemux_parse_trak (GstQTDemux * qtdemux, GNode * trak)
       GST_ERROR_OBJECT (qtdemux, "Failed to parse protection scheme info");
   }
 
-  if (stream->subtype == FOURCC_vide) {
+  if ((stream->subtype == FOURCC_vide) || (stream->subtype == FOURCC_pict)) {
     guint32 w = 0, h = 0;
     gboolean gray;
     gint depth, palette_size, palette_count;
@@ -9418,7 +10226,7 @@ qtdemux_parse_trak (GstQTDemux * qtdemux, GNode * trak)
                 /* parse, if found */
                 GstBuffer *buf;
 
-                GST_DEBUG_OBJECT (qtdemux, "found avcC codec_data in stsd");
+                GST_DEBUG_OBJECT (qtdemux, "found hvcC codec_data in stsd");
 
                 /* First 4 bytes are the length of the atom, the next 4 bytes
                  * are the fourcc, the next 1 byte is the version, and the
@@ -10745,9 +11553,16 @@ qtdemux_prepare_streams (GstQTDemux * qtdemux)
     }
 
     /* parse the initial sample for use in setting the frame rate cap */
+    GST_DEBUG_OBJECT (qtdemux, "n_sample:%d sample_num:%d", stream->n_samples, sample_num);
     while (sample_num == 0 && sample_num < stream->n_samples) {
-      if (!qtdemux_parse_samples (qtdemux, stream, sample_num))
-        break;
+      if(!qtdemux->is_heif_image) {
+        if (!qtdemux_parse_samples (qtdemux, stream, sample_num))
+            break;
+      } else {
+        if(!qtdemux_parse_samples_for_heif (qtdemux, stream, sample_num))
+            break;
+        GST_DEBUG_OBJECT (qtdemux, "heif image parse sample");
+      }
       ++sample_num;
     }
     if (stream->n_samples > 0 && stream->stbl_index >= 0) {
