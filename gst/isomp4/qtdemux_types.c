@@ -241,3 +241,67 @@ qtdemux_type_get (guint32 fourcc)
 
   return qt_node_types + n_qt_node_types - 1;
 }
+
+/* extension qt io read function
+ * the offset of buffer will be advanced automatically.
+ * It's convinent to use the extension function.
+ */
+guint8 QT_UINT8_EXT(guint8 ** buffer) {
+  guint8 val;
+  val = QT_UINT8(*buffer);
+  *buffer += 1;
+  return val;
+}
+guint16 QT_UINT16_EXT(guint8 ** buffer) {
+  guint16 val;
+  val = QT_UINT16(*buffer);
+  *buffer += 2;
+  return val;
+}
+guint32 QT_UINT24_EXT(guint8 ** buffer) {
+  guint32 val;
+  val = QT_UINT24(*buffer);
+  *buffer += 3;
+  return val;
+}
+guint32 QT_UINT32_EXT(guint8 ** buffer) {
+  guint32 val;
+  val = QT_UINT32(*buffer);
+  *buffer += 4;
+  return val;
+}
+guint64 QT_UINT64_EXT(guint8 ** buffer) {
+  guint64 val;
+  val = QT_UINT64(*buffer);
+  *buffer += 8;
+  return val;
+}
+guint32 QT_UINT32_EXT2(guint8 ** buffer, guint8 size) {
+  guint32 val;
+  if (size == 4) {
+    val = QT_UINT32(*buffer);
+    *buffer += 4;
+  } else if (size == 3) {
+    val = (guint32)QT_UINT24(*buffer);
+    *buffer += 3;
+  } else if (size == 2) {
+    val = (guint32)QT_UINT16(*buffer);
+    *buffer += 2;
+  } else if (size == 1) {
+    val = (guint32)QT_UINT8(*buffer);
+    *buffer += 1;
+  }
+  return val;
+}
+guint64 QT_UINT64_EXT2(guint8 ** buffer, guint8 size) {
+  guint64 val;
+  if (size == 8) {
+    val = QT_UINT64(*buffer);
+    *buffer += 8;
+  } else {
+    val = (guint64)QT_UINT32(*buffer);
+    *buffer += 4;
+  }
+  return val;
+}
+
