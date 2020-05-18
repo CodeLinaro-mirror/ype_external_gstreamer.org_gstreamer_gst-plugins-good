@@ -265,7 +265,7 @@ send_error:
       flow_ret = GST_FLOW_FLUSHING;
     } else {
       GST_ELEMENT_ERROR (sink, RESOURCE, WRITE, (NULL),
-          ("send error: %s", err->message));
+          ("send error: %s", err==NULL?"err is null":err->message));
       flow_ret = GST_FLOW_ERROR;
     }
     g_clear_error (&err);
@@ -294,7 +294,7 @@ gst_dynudpsink_set_property (GObject * object, guint prop_id,
 
         if (!g_socket_close (udpsink->socket, &err)) {
           GST_ERROR ("failed to close socket %p: %s", udpsink->socket,
-              err->message);
+              err==NULL?"err is null":err->message);
           g_clear_error (&err);
         }
       }
@@ -311,7 +311,7 @@ gst_dynudpsink_set_property (GObject * object, guint prop_id,
 
         if (!g_socket_close (udpsink->socket_v6, &err)) {
           GST_ERROR ("failed to close socket %p: %s", udpsink->socket_v6,
-              err->message);
+              err==NULL?"err is null":err->message);
           g_clear_error (&err);
         }
       }
@@ -521,7 +521,7 @@ name_resolve:
   {
     GST_ELEMENT_ERROR (udpsink, RESOURCE, FAILED, (NULL),
         ("Failed to resolve bind address %s: %s", udpsink->bind_address,
-            err->message));
+              err==NULL?"err is null":err->message));
     g_clear_error (&err);
     return FALSE;
   }
@@ -545,7 +545,7 @@ gst_dynudpsink_stop (GstBaseSink * bsink)
       GError *err = NULL;
 
       if (!g_socket_close (udpsink->used_socket, &err)) {
-        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err->message);
+        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
     }
@@ -559,7 +559,7 @@ gst_dynudpsink_stop (GstBaseSink * bsink)
       GError *err = NULL;
 
       if (!g_socket_close (udpsink->used_socket_v6, &err)) {
-        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err->message);
+        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
     }

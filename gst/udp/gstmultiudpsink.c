@@ -711,7 +711,7 @@ gst_multiudpsink_send_messages (GstMultiUDPSink * sink, GSocket * socket,
 
       GST_LOG_OBJECT (sink, "error sending %u bytes to client %s: %s", msg_size,
           gst_udp_address_get_string (msg->address, astr, sizeof (astr)),
-          err->message);
+          err==NULL?"err is null":err->message);
 
       skip = 1;
       if (msg_size > UDP_MAX_SIZE) {
@@ -1078,7 +1078,7 @@ gst_multiudpsink_set_property (GObject * object, guint prop_id,
 
         if (!g_socket_close (udpsink->socket, &err)) {
           GST_ERROR ("failed to close socket %p: %s", udpsink->socket,
-              err->message);
+              err==NULL?"err is null":err->message);
           g_clear_error (&err);
         }
       }
@@ -1095,7 +1095,7 @@ gst_multiudpsink_set_property (GObject * object, guint prop_id,
 
         if (!g_socket_close (udpsink->socket_v6, &err)) {
           GST_ERROR ("failed to close socket %p: %s", udpsink->socket_v6,
-              err->message);
+              err==NULL?"err is null":err->message);
           g_clear_error (&err);
         }
       }
@@ -1519,7 +1519,7 @@ name_resolve:
   {
     GST_ELEMENT_ERROR (sink, RESOURCE, FAILED, (NULL),
         ("Failed to resolve bind address %s: %s", sink->bind_address,
-            err->message));
+            err==NULL?"err is null":err->message));
     g_clear_error (&err);
     return FALSE;
   }
@@ -1537,7 +1537,7 @@ gst_multiudpsink_stop (GstBaseSink * bsink)
       GError *err = NULL;
 
       if (!g_socket_close (udpsink->used_socket, &err)) {
-        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err->message);
+        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
     }
@@ -1551,7 +1551,7 @@ gst_multiudpsink_stop (GstBaseSink * bsink)
       GError *err = NULL;
 
       if (!g_socket_close (udpsink->used_socket_v6, &err)) {
-        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err->message);
+        GST_ERROR_OBJECT (udpsink, "Failed to close socket: %s", err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
     }
@@ -1728,7 +1728,7 @@ gst_multiudpsink_remove (GstMultiUDPSink * sink, const gchar * host, gint port)
       if (!g_socket_leave_multicast_group (socket, addr, FALSE,
               sink->multi_iface, &err)) {
         GST_DEBUG_OBJECT (sink, "Failed to leave multicast group: %s",
-            err->message);
+            err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
     }
