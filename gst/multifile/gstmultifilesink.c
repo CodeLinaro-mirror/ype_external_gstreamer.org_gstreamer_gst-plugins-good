@@ -781,16 +781,18 @@ gst_multi_file_sink_write_buffer (GstMultiFileSink * multifilesink,
   /* ERRORS */
 write_error:
   {
-    switch (error->code) {
-      case G_FILE_ERROR_NOSPC:{
-        GST_ELEMENT_ERROR (multifilesink, RESOURCE, NO_SPACE_LEFT, (NULL),
-            (NULL));
-        break;
-      }
-      default:{
-        GST_ELEMENT_ERROR (multifilesink, RESOURCE, WRITE,
-            ("Error while writing to file \"%s\".", filename),
-            ("%s", g_strerror (errno)));
+    if (error) {
+      switch (error->code) {
+        case G_FILE_ERROR_NOSPC:{
+          GST_ELEMENT_ERROR (multifilesink, RESOURCE, NO_SPACE_LEFT, (NULL),
+              (NULL));
+          break;
+        }
+        default:{
+          GST_ELEMENT_ERROR (multifilesink, RESOURCE, WRITE,
+              ("Error while writing to file \"%s\".", filename),
+              ("%s", g_strerror (errno)));
+        }
       }
     }
     g_error_free (error);

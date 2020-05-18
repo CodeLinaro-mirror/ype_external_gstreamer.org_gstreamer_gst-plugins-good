@@ -908,7 +908,9 @@ send_fragment_opened_closed_msg (GstSplitMuxSink * splitmux, gboolean opened,
   GstMessage *msg;
   const gchar *msg_name = opened ?
       "splitmuxsink-fragment-opened" : "splitmuxsink-fragment-closed";
-  GstClockTime running_time = splitmux->reference_ctx->out_running_time;
+  GstClockTime running_time = GST_CLOCK_TIME_NONE;
+  if (splitmux && splitmux->reference_ctx)
+    running_time = splitmux->reference_ctx->out_running_time;
 
   if (!opened) {
     GstClockTime *rtime = g_object_get_qdata (G_OBJECT (sink), RUNNING_TIME);
@@ -1185,7 +1187,9 @@ calculate_next_max_timecode (GstSplitMuxSink * splitmux,
   gst_video_time_code_interval_free (tc_inter);
 
   /* Convert to ns */
-  target_tc_time = gst_video_time_code_nsec_since_daily_jam (target_tc);
+  g_warn_if_fail(target_tc != NULL);
+  if (target_tc)
+    target_tc_time = gst_video_time_code_nsec_since_daily_jam (target_tc);
   cur_tc_time = gst_video_time_code_nsec_since_daily_jam (cur_tc);
 
   /* Add fragment_start_time, accounting for wraparound */
@@ -1223,7 +1227,8 @@ calculate_next_max_timecode (GstSplitMuxSink * splitmux,
   GST_INFO_OBJECT (splitmux, "Next max TC time: %" GST_TIME_FORMAT
       " from ref TC: %" GST_TIME_FORMAT, GST_TIME_ARGS (next_max_tc_time),
       GST_TIME_ARGS (cur_tc_time));
-  gst_video_time_code_free (target_tc);
+  if (target_tc)
+    gst_video_time_code_free (target_tc);
 
   return next_max_tc_time;
 }
@@ -1532,16 +1537,18 @@ restart_context (MqStreamCtx * ctx, GstSplitMuxSink * splitmux)
 static void
 relink_context (MqStreamCtx * ctx, GstSplitMuxSink * splitmux)
 {
-  GstPad *sinkpad, *srcpad, *newpad;
+  GstPad *sinkpad, *srcpad, *newpad = NULL;
   GstPadTemplate *templ;
 
   srcpad = ctx->srcpad;
   sinkpad = gst_pad_get_peer (srcpad);
-
-  templ = sinkpad->padtemplate;
-  newpad =
+  g_warn_if_fail(sinkpad != NULL);
+  if (sinkpad) {
+    templ = sinkpad->padtemplate;
+    newpad =
       gst_element_request_pad (splitmux->muxer, templ,
       GST_PAD_TEMPLATE_NAME_TEMPLATE (templ), NULL);
+  }
 
   GST_DEBUG_OBJECT (splitmux, "Relinking ctx %p to pad %" GST_PTR_FORMAT, ctx,
       newpad);
