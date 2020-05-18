@@ -2832,6 +2832,7 @@ gst_matroska_mux_write_chapter (GstMatroskaMux * mux, GstTocEntry * edition,
   gchar s_uid[32];
   GstTocEntry *internal_chapter, *internal_nested;
   GstTagList *tags;
+  gchar* uid_ptr = NULL;
 
   if (G_UNLIKELY (master_chapters != NULL && *master_chapters == 0))
     *master_chapters =
@@ -2842,8 +2843,12 @@ gst_matroska_mux_write_chapter (GstMatroskaMux * mux, GstTocEntry * edition,
     *master_edition =
         gst_ebml_write_master_start (ebml, GST_MATROSKA_ID_EDITIONENTRY);
 
-    gst_ebml_write_uint (ebml, GST_MATROSKA_ID_EDITIONUID,
-        g_ascii_strtoull (gst_toc_entry_get_uid (edition), NULL, 10));
+    uid_ptr = gst_toc_entry_get_uid (edition);
+    g_warn_if_fail(uid_ptr != NULL);
+    if (uid_ptr) {
+      gst_ebml_write_uint (ebml, GST_MATROSKA_ID_EDITIONUID,
+          g_ascii_strtoull (uid_ptr, NULL, 10));
+    }
     gst_ebml_write_uint (ebml, GST_MATROSKA_ID_EDITIONFLAGHIDDEN, 0);
     gst_ebml_write_uint (ebml, GST_MATROSKA_ID_EDITIONFLAGDEFAULT, 0);
     gst_ebml_write_uint (ebml, GST_MATROSKA_ID_EDITIONFLAGORDERED, 0);
@@ -2866,8 +2871,12 @@ gst_matroska_mux_write_chapter (GstMatroskaMux * mux, GstTocEntry * edition,
 
   gst_ebml_write_uint (ebml, GST_MATROSKA_ID_CHAPTERUID, uid);
   /* Store the user provided UID in the ChapterStringUID */
-  gst_ebml_write_utf8 (ebml, GST_MATROSKA_ID_CHAPTERSTRINGUID,
-      gst_toc_entry_get_uid (entry));
+  uid_ptr = gst_toc_entry_get_uid (entry);
+  g_warn_if_fail(uid_ptr != NULL);
+  if (uid_ptr) {
+    gst_ebml_write_utf8 (ebml, GST_MATROSKA_ID_CHAPTERSTRINGUID,
+         uid_ptr);
+  }
   gst_ebml_write_uint (ebml, GST_MATROSKA_ID_CHAPTERTIMESTART, start);
   gst_ebml_write_uint (ebml, GST_MATROSKA_ID_CHAPTERTIMESTOP, stop);
   gst_ebml_write_uint (ebml, GST_MATROSKA_ID_CHAPTERFLAGHIDDEN, 0);
