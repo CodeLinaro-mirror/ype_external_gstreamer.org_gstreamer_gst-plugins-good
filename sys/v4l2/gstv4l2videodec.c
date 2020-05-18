@@ -680,7 +680,9 @@ gst_v4l2_video_dec_handle_frame (GstVideoDecoder * decoder,
         info.finfo->format, info.width, info.height, self->input_state);
 
     /* Copy the rest of the information, there might be more in the future */
-    output_state->info.interlace_mode = info.interlace_mode;
+    g_warn_if_fail(output_state != NULL);
+    if (output_state)
+      output_state->info.interlace_mode = info.interlace_mode;
     gst_video_codec_state_unref (output_state);
 
     if (!gst_video_decoder_negotiate (decoder)) {
