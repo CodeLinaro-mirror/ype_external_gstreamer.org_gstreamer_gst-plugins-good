@@ -439,7 +439,7 @@ gst_flv_mux_video_pad_setcaps (GstFlvMuxPad * pad, GstCaps * caps)
       gst_buffer_unref (pad->codec_data);
   }
 
-  if (ret && mux->streamable && mux->state != GST_FLV_MUX_STATE_HEADER) {
+  if (ret && mux && mux->streamable && mux->state != GST_FLV_MUX_STATE_HEADER) {
     if (old_codec != pad->codec) {
       pad->info_changed = TRUE;
     }
@@ -617,7 +617,7 @@ gst_flv_mux_audio_pad_setcaps (GstFlvMuxPad * pad, GstCaps * caps)
       gst_buffer_unref (pad->codec_data);
   }
 
-  if (ret && mux->streamable && mux->state != GST_FLV_MUX_STATE_HEADER) {
+  if (ret && mux && mux->streamable && mux->state != GST_FLV_MUX_STATE_HEADER) {
     if (old_codec != pad->codec || old_rate != pad->rate ||
         old_width != pad->width || old_channels != pad->channels) {
       pad->info_changed = TRUE;

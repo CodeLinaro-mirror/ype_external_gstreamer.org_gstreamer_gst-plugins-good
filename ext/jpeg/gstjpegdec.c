@@ -984,14 +984,16 @@ gst_jpeg_dec_negotiate (GstJpegDec * dec, gint width, gint height, gint clrspc,
     case JCS_GRAYSCALE:
       break;
     default:
-      outstate->info.colorimetry.range = GST_VIDEO_COLOR_RANGE_0_255;
-      outstate->info.colorimetry.matrix = GST_VIDEO_COLOR_MATRIX_BT601;
-      outstate->info.colorimetry.transfer = GST_VIDEO_TRANSFER_UNKNOWN;
-      outstate->info.colorimetry.primaries = GST_VIDEO_COLOR_PRIMARIES_UNKNOWN;
+      if (outstate) {
+        outstate->info.colorimetry.range = GST_VIDEO_COLOR_RANGE_0_255;
+        outstate->info.colorimetry.matrix = GST_VIDEO_COLOR_MATRIX_BT601;
+        outstate->info.colorimetry.transfer = GST_VIDEO_TRANSFER_UNKNOWN;
+        outstate->info.colorimetry.primaries = GST_VIDEO_COLOR_PRIMARIES_UNKNOWN;
+      }
       break;
   }
 
-  if (interlaced) {
+  if (interlaced && outstate) {
     outstate->info.interlace_mode = GST_VIDEO_INTERLACE_MODE_INTERLEAVED;
     GST_VIDEO_INFO_FIELD_ORDER (&outstate->info) =
         GST_VIDEO_FIELD_ORDER_TOP_FIELD_FIRST;

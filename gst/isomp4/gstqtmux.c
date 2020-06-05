@@ -6123,15 +6123,16 @@ gst_qt_mux_caption_sink_set_caps (GstQTPad * qtpad, GstCaps * caps)
   /* We set the real timescale later to the one from the video track when
    * writing the headers */
   timescale = gst_qt_mux_pad_get_timescale (GST_QT_MUX_PAD_CAST (pad));
-  if (!timescale && qtmux->trak_timescale)
+  if (!timescale && qtmux && qtmux->trak_timescale)
     timescale = qtmux->trak_timescale;
   else if (!timescale)
     timescale = 30000;
 
   qtpad->fourcc = fourcc_entry;
-  qtpad->trak_ste =
-      (SampleTableEntry *) atom_trak_set_caption_type (qtpad->trak,
-      qtmux->context, timescale, fourcc_entry);
+  if (qtmux)
+    qtpad->trak_ste =
+        (SampleTableEntry *) atom_trak_set_caption_type (qtpad->trak,
+        qtmux->context, timescale, fourcc_entry);
 
   /* Initialize caption track language code to 0 unless something else is
    * specified. Without this, Final Cut considers it "non-standard"

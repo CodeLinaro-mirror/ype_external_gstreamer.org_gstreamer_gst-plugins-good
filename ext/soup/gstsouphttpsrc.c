@@ -1547,7 +1547,7 @@ gst_soup_http_src_send_message (GstSoupHTTPSrc * src)
   }
 
   if (!src->input_stream) {
-    GST_DEBUG_OBJECT (src, "Didn't get an input stream: %s", error->message);
+    GST_DEBUG_OBJECT (src, "Didn't get an input stream: %s", error==NULL ? "error obj is null" : error->message);
     ret = GST_FLOW_ERROR;
     goto done;
   }

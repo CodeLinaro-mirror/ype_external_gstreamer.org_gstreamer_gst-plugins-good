@@ -569,7 +569,9 @@ gst_v4l2_video_enc_negotiate (GstVideoEncoder * encoder)
       klass->codec_name, ctx.profile, ctx.level);
 
   state = gst_video_encoder_get_output_state (encoder);
-  s = gst_caps_get_structure (state->caps, 0);
+  g_warn_if_fail(state != NULL);
+  if (state)
+    s = gst_caps_get_structure (state->caps, 0);
 
   if (klass->profile_cid)
     gst_structure_set (s, "profile", G_TYPE_STRING, ctx.profile, NULL);
@@ -836,7 +838,9 @@ gst_v4l2_video_enc_decide_allocation (GstVideoEncoder *
    * GstVideoEncoder have set the width, height and framerate into the state
    * caps. These are needed by the driver to calculate the buffer size and to
    * implement bitrate adaptation. */
-  caps = gst_caps_copy (state->caps);
+  g_warn_if_fail(state != NULL);
+  if (state)
+    caps = gst_caps_copy (state->caps);
   gst_structure_remove_field (gst_caps_get_structure (caps, 0), "colorimetry");
   if (!gst_v4l2_object_set_format (self->v4l2capture, caps, &error)) {
     gst_v4l2_error (self, &error);

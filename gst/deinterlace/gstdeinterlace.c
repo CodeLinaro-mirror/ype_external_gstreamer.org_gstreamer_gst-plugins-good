@@ -835,7 +835,11 @@ static void
 gst_deinterlace_reset_history (GstDeinterlace * self, gboolean drop_all)
 {
   gint i;
-
+  if (self && (self->history_count > GST_DEINTERLACE_MAX_FIELD_HISTORY)) {
+    g_warn_if_fail (FALSE && "self->history_count should <= GST_DEINTERLACE_MAX_FIELD_HISTORY, otherwise it overflow");
+    GST_ERROR_OBJECT (self, "history_count %d overflow, reset it as %d", self->history_count, GST_DEINTERLACE_MAX_FIELD_HISTORY);
+    self->history_count = GST_DEINTERLACE_MAX_FIELD_HISTORY;
+  }
   if (!drop_all) {
     GST_DEBUG_OBJECT (self, "Flushing history (count %d)", self->history_count);
     while (self->history_count > 0) {

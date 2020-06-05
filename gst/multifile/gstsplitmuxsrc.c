@@ -941,7 +941,7 @@ done:
 /* ERRORS */
 no_files:
   {
-    GST_ELEMENT_ERROR (splitmux, RESOURCE, OPEN_READ, ("%s", err->message),
+    GST_ELEMENT_ERROR (splitmux, RESOURCE, OPEN_READ, ("%s", err==NULL?"err is null":err->message),
         ("Failed to find files in '%s' for pattern '%s'",
             GST_STR_NULL (dirname), GST_STR_NULL (basename)));
     goto done;

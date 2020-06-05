@@ -1013,7 +1013,7 @@ select_error:
     gst_buffer_unmap (outbuf, &info);
     gst_memory_unmap (udpsrc->extra_mem, &extra_info);
     GST_ELEMENT_ERROR (udpsrc, RESOURCE, READ, (NULL),
-        ("select error: %s", err->message));
+        ("select error: %s", err==NULL?"err is null":err->message));
     g_clear_error (&err);
     return GST_FLOW_ERROR;
   }
@@ -1035,7 +1035,7 @@ receive_error:
       return GST_FLOW_FLUSHING;
     } else {
       GST_ELEMENT_ERROR (udpsrc, RESOURCE, READ, (NULL),
-          ("receive error %" G_GSSIZE_FORMAT ": %s", res, err->message));
+          ("receive error %" G_GSSIZE_FORMAT ": %s", res, err==NULL?"err is null":err->message));
       g_clear_error (&err);
       return GST_FLOW_ERROR;
     }
@@ -1152,7 +1152,7 @@ gst_udpsrc_set_property (GObject * object, guint prop_id, const GValue * value,
 
         if (!g_socket_close (udpsrc->socket, &err)) {
           GST_ERROR ("failed to close socket %p: %s", udpsrc->socket,
-              err->message);
+              err==NULL?"err is null":err->message);
           g_clear_error (&err);
         }
       }
@@ -1289,7 +1289,7 @@ gst_udpsrc_resolve (GstUDPSrc * src, const gchar * address)
 
 name_resolve:
   {
-    GST_WARNING_OBJECT (src, "Failed to resolve %s: %s", address, err->message);
+    GST_WARNING_OBJECT (src, "Failed to resolve %s: %s", address, err==NULL?"err is null":err->message);
     g_clear_error (&err);
     g_object_unref (resolver);
     return NULL;
@@ -1364,7 +1364,7 @@ gst_udpsrc_open (GstUDPSrc * src)
     bind_saddr = g_inet_socket_address_new (bind_addr, src->port);
     g_object_unref (bind_addr);
     if (!g_socket_bind (src->used_socket, bind_saddr, src->reuse, &err)) {
-      GST_ERROR_OBJECT (src, "%s: error binding to %s:%d", err->message,
+      GST_ERROR_OBJECT (src, "%s: error binding to %s:%d", err==NULL?"err is null":err->message,
           src->address, src->port);
       goto bind_error;
     }
@@ -1425,7 +1425,7 @@ gst_udpsrc_open (GstUDPSrc * src)
               src->buffer_size, &opt_err)) {
         GST_INFO_OBJECT (src,
             "Could not create a buffer of requested %d bytes (%s) try forcing",
-            src->buffer_size, opt_err->message);
+            src->buffer_size, opt_err==NULL?"err is null":opt_err->message);
         g_clear_error (&opt_err);
         force_rcvbuf = TRUE;
       }
@@ -1444,7 +1444,7 @@ gst_udpsrc_open (GstUDPSrc * src)
               src->buffer_size, &opt_err)) {
         GST_ELEMENT_WARNING (src, RESOURCE, SETTINGS, (NULL),
             ("Could not create a buffer of requested %d bytes (%s). Need net.admin privilege?",
-                src->buffer_size, opt_err->message));
+                src->buffer_size, opt_err==NULL?"err is null":opt_err->message));
         g_clear_error (&opt_err);
       }
     }
@@ -1496,21 +1496,21 @@ gst_udpsrc_open (GstUDPSrc * src)
       if (!g_socket_set_option (src->used_socket, IPPROTO_IP, IP_MULTICAST_ALL,
               0, &err)) {
         GST_WARNING_OBJECT (src, "Failed to disable IP_MULTICAST_ALL: %s",
-            err->message);
+            err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
 #elif defined(IP_PKTINFO)
       if (!g_socket_set_option (src->used_socket, IPPROTO_IP, IP_PKTINFO, TRUE,
               &err)) {
         GST_WARNING_OBJECT (src, "Failed to enable IP_PKTINFO: %s",
-            err->message);
+            err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
 #elif defined(IP_RECVDSTADDR)
       if (!g_socket_set_option (src->used_socket, IPPROTO_IP, IP_RECVDSTADDR,
               TRUE, &err)) {
         GST_WARNING_OBJECT (src, "Failed to enable IP_RECVDSTADDR: %s",
-            err->message);
+            err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
 #else
@@ -1530,7 +1530,7 @@ gst_udpsrc_open (GstUDPSrc * src)
               TRUE, &err)) {
 #endif
         GST_WARNING_OBJECT (src, "Failed to enable IPV6_PKTINFO: %s",
-            err->message);
+            err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
 #else
@@ -1573,7 +1573,7 @@ name_resolve:
 no_socket:
   {
     GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, (NULL),
-        ("no socket error: %s", err->message));
+        ("no socket error: %s", err==NULL?"err is null":err->message));
     g_clear_error (&err);
     g_object_unref (addr);
     return FALSE;
@@ -1581,7 +1581,7 @@ no_socket:
 bind_error:
   {
     GST_ELEMENT_ERROR (src, RESOURCE, SETTINGS, (NULL),
-        ("bind failed: %s", err->message));
+        ("bind failed: %s", err==NULL?"err is null":err->message));
     g_clear_error (&err);
     g_object_unref (bind_saddr);
     gst_udpsrc_close (src);
@@ -1590,7 +1590,7 @@ bind_error:
 membership:
   {
     GST_ELEMENT_ERROR (src, RESOURCE, SETTINGS, (NULL),
-        ("could not add membership: %s", err->message));
+        ("could not add membership: %s", err==NULL?"err is null":err->message));
     g_clear_error (&err);
     gst_udpsrc_close (src);
     return FALSE;
@@ -1656,7 +1656,7 @@ gst_udpsrc_close (GstUDPSrc * src)
                   g_inet_socket_address_get_address (src->addr),
                   FALSE, *ifaces, &err)) {
             GST_ERROR_OBJECT (src, "Failed to leave multicast group: %s",
-                err->message);
+                err==NULL?"err is null":err->message);
             g_clear_error (&err);
           }
           ifaces++;
@@ -1669,7 +1669,7 @@ gst_udpsrc_close (GstUDPSrc * src)
                 g_inet_socket_address_get_address (src->addr), FALSE,
                 NULL, &err)) {
           GST_ERROR_OBJECT (src, "Failed to leave multicast group: %s",
-              err->message);
+              err==NULL?"err is null":err->message);
           g_clear_error (&err);
         }
       }
@@ -1678,7 +1678,7 @@ gst_udpsrc_close (GstUDPSrc * src)
     if (src->close_socket || !src->external_socket) {
       GError *err = NULL;
       if (!g_socket_close (src->used_socket, &err)) {
-        GST_ERROR_OBJECT (src, "Failed to close socket: %s", err->message);
+        GST_ERROR_OBJECT (src, "Failed to close socket: %s", err==NULL?"err is null":err->message);
         g_clear_error (&err);
       }
     }

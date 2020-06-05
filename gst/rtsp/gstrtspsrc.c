@@ -8776,10 +8776,14 @@ gst_rtspsrc_thread (GstRTSPSrc * src)
       gst_rtspsrc_close (src, TRUE, FALSE);
       break;
     case CMD_GET_PARAMETER:
-      gst_rtspsrc_get_parameter (src, req);
+      g_warn_if_fail(req != NULL);
+      if (req)
+        gst_rtspsrc_get_parameter (src, req);
       break;
     case CMD_SET_PARAMETER:
-      gst_rtspsrc_set_parameter (src, req);
+      g_warn_if_fail(req != NULL);
+      if (req)
+        gst_rtspsrc_set_parameter (src, req);
       break;
     case CMD_LOOP:
       gst_rtspsrc_loop (src);

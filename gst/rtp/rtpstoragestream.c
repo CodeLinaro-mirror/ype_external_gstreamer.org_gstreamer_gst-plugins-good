@@ -76,11 +76,13 @@ rtp_storage_stream_resize (RtpStorageStream * stream, GstClockTime size_time)
 
   for (i = 0; i < too_old_buffers_num; ++i) {
     RtpStorageItem *item = g_queue_pop_tail (&stream->queue);
+    g_warn_if_fail(item != NULL);
+    if (item) {
+      GST_TRACE ("Removing %u/%u buffers, pt=%d seq=%d for ssrc=%08x",
+          i, too_old_buffers_num, item->pt, item->seq, stream->ssrc);
 
-    GST_TRACE ("Removing %u/%u buffers, pt=%d seq=%d for ssrc=%08x",
-        i, too_old_buffers_num, item->pt, item->seq, stream->ssrc);
-
-    rtp_storage_item_free (item);
+      rtp_storage_item_free (item);
+    }
   }
 }
 
@@ -127,11 +129,13 @@ rtp_storage_stream_resize_and_add_item (RtpStorageStream * stream,
   if (rtp_storage_stream_get_seqnum_diff (stream) >= 32765 ||
       stream->queue.length > 10100) {
     RtpStorageItem *item = g_queue_pop_tail (&stream->queue);
+    g_warn_if_fail(item != NULL);
+    if (item) {
+      GST_WARNING ("Queue too big, removing pt=%d seq=%d for ssrc=%08x",
+          item->pt, item->seq, stream->ssrc);
 
-    GST_WARNING ("Queue too big, removing pt=%d seq=%d for ssrc=%08x",
-        item->pt, item->seq, stream->ssrc);
-
-    rtp_storage_item_free (item);
+      rtp_storage_item_free (item);
+    }
   }
 
   if (G_LIKELY (GST_CLOCK_TIME_IS_VALID (arrival_time))) {

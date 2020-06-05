@@ -314,7 +314,7 @@ done:
 /* ERRORS */
 no_files:
   {
-    if (err->code == G_IO_ERROR_CANCELLED)
+    if (err && err->code == G_IO_ERROR_CANCELLED)
       goto cancelled;
 
     GST_ELEMENT_ERROR (src, RESOURCE, OPEN_READ, ("%s", err->message),
@@ -506,7 +506,7 @@ gst_split_file_src_create (GstBaseSrc * basesrc, guint64 offset, guint size,
 /* ERRORS */
 seek_failed:
   {
-    if (err->code == G_IO_ERROR_CANCELLED)
+    if (err && err->code == G_IO_ERROR_CANCELLED)
       goto cancelled;
 
     GST_ELEMENT_ERROR (src, RESOURCE, SEEK, (NULL),
@@ -518,7 +518,7 @@ seek_failed:
   }
 read_failed:
   {
-    if (err->code == G_IO_ERROR_CANCELLED)
+    if (err && err->code == G_IO_ERROR_CANCELLED)
       goto cancelled;
 
     GST_ELEMENT_ERROR (src, RESOURCE, READ, ("%s", err->message),
