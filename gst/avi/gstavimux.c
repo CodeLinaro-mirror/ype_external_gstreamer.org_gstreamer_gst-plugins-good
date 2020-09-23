@@ -569,7 +569,9 @@ gst_avi_mux_vidsink_set_caps (GstPad * pad, GstCaps * vscaps)
           break;
         case 4:
           /* mplayer/ffmpeg might not work with DIVX, but with FMP4 */
-          avipad->vids.compression = GST_MAKE_FOURCC ('D', 'I', 'V', 'X');
+          //avipad->vids.compression = GST_MAKE_FOURCC ('D', 'I', 'V', 'X');
+          /* use FMP4 FourCC, as some decoder don't support divx any more */
+          avipad->vids.compression = GST_MAKE_FOURCC ('F', 'M', 'P', '4');
 
           /* DIVX/XVID in AVI store the codec_data chunk as part of the
              first data buffer. So for this case, we prepend the codec_data
